@@ -1,0 +1,254 @@
+#include <stdio.h>
+#include <conio.h>
+#include <windows.h>
+#include <time.h>
+
+/* --- DEFINICI�N DE CONSTANTES --- */
+#define MAX_FILAS_ENEMIGOS 2     /* N�mero de filas en la formaci�n enemiga */
+#define MAX_COLUMNAS_ENEMIGOS 4   /* N�mero de columnas en la formaci�n enemiga */
+#define ANCHO_PANTALLA 80         /* L�mite horizontal de la consola */
+#define ALTO_PANTALLA 25          /* L�mite vertical de la consola */
+
+/* --- VARIABLES GLOBALES DE ESTADO --- */
+int matrizEnemigos[MAX_FILAS_ENEMIGOS][MAX_COLUMNAS_ENEMIGOS];
+int navePosicionX = 35;           /* Coordenada X inicial de la nave */
+int navePosicionY = 22;           /* Coordenada Y inicial de la nave */
+
+/* --- VARIABLES DE PROYECTILES --- */
+int proyectilJugadorX = 0, proyectilJugadorY = 0, proyectilJugadorActivo = 0;
+int proyectilEnemigoX = 0, proyectilEnemigoY = 0, proyectilEnemigoActivo = 0;
+
+/* --- VARIABLES DE CONTROL Y PUNTUACI�N --- */
+int puntajeTotal = 0;
+int vidasJugador = 2;             /* Contador de intentos del jugador */
+int estaJugando = 1;              /* Bandera para mantener el bucle principal */
+int direccionEnemigos = 1;        /* 1: Derecha, -1: Izquierda */
+int desfaseEnemigosX = 0;         /* Movimiento acumulado horizontal de enemigos */
+int desfaseEnemigosY = 0;         /* Movimiento acumulado vertical de enemigos */
+int velocidadMovimientoEnemigos = 0; /* Contador para ralentizar el avance enemigo */
+int haGanadoJugador = 0;          /* Bandera para determinar el mensaje final */
+
+/* * Funci�n: moverCursor
+* Prop�sito: Ubica el cursor de la consola en las coordenadas X e Y especificadas.
+*/
+void moverCursor(int x, int y) {
+	HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+	COORD posicion;
+	posicion.X = (short)x;
+	posicion.Y = (short)y;
+	SetConsoleCursorPosition(hConsole, posicion);
+}
+
+/* * Funci�n: configurarConsola
+* Prop�sito: Oculta el cursor parpadeante y prepara la semilla aleatoria.
+*/
+void configurarConsola() {
+	HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+	CONSOLE_CURSOR_INFO infoCursor;
+	infoCursor.dwSize = 100;
+	infoCursor.bVisible = FALSE; /* Oculta el cursor para mejorar la visualizaci�n */
+	SetConsoleCursorInfo(hConsole, &infoCursor);
+	srand((unsigned int)time(NULL)); /* Inicializa n�meros aleatorios basados en el tiempo */
+}
+
+/* * Funci�n: limpiarPantallaTotal
+* Prop�sito: Borra todo el contenido de la consola de forma eficiente sin parpadeos bruscos.
+*/
+void limpiarPantallaTotal() {
+	HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+	COORD origen = {0, 0};
+	DWORD celdasEscritas;
+	CONSOLE_SCREEN_BUFFER_INFO informacionBuffer;
+	GetConsoleScreenBufferInfo(hConsole, &informacionBuffer);
+	FillConsoleOutputCharacter(hConsole, ' ', informacionBuffer.dwSize.X * informacionBuffer.dwSize.Y, origen, &celdasEscritas);
+	SetConsoleCursorPosition(hConsole, origen);
+}
+
+/* * Funci�n: dibujarLimitesDelMapa
+* Prop�sito: Dibuja los bordes del �rea de juego utilizando el car�cter '#'.
+*/
+void dibujarLimitesDelMapa() {
+	int i;
+	for(i = 0; i < ANCHO_PANTALLA; i++) {
+		moverCursor(i, 0); printf("#");                   /* Borde superior */
+		moverCursor(i, ALTO_PANTALLA - 1); printf("#");  /* Borde inferior */
+	}
+	for(i = 0; i < ALTO_PANTALLA; i++) {
+		moverCursor(0, i); printf("#");                   /* Borde izquierdo */
+		moverCursor(ANCHO_PANTALLA - 1, i); printf("#"); /* Borde derecho */
+	}
+}
+
+/* * Funci�n: inicializarEjercitoEnemigo
+* Prop�sito: Llena la matriz de enemigos marc�ndolos a todos como 'vivos' (1).
+*/
+void inicializarEjercitoEnemigo() {
+	int f, c;
+	for(f = 0; f < MAX_FILAS_ENEMIGOS; f++)
+		for(c = 0; c < MAX_COLUMNAS_ENEMIGOS; c++)
+		matrizEnemigos[f][c] = 1;
+}
+
+/* * Funci�n: actualizarMovimientoEnemigos
+* Prop�sito: Controla el desplazamiento lateral, el descenso y los disparos enemigos.
+*/
+void actualizarMovimientoEnemigos() {
+	int colAzar, f;
+	velocidadMovimientoEnemigos++;
+	
+	/* Mueve a los enemigos cada 5 ciclos de reloj para controlar la dificultad */
+	if(velocidadMovimientoEnemigos >= 5) {
+		velocidadMovimientoEnemigos = 0;
+		desfaseEnemigosX += direccionEnemigos;
+		
+		/* Al tocar un borde lateral, cambia de direcci�n y baja una casilla */
+		if(desfaseEnemigosX >= 25 || desfaseEnemigosX <= 0) {
+			direccionEnemigos *= -1; 
+			desfaseEnemigosY += 1; 
+			if(desfaseEnemigosX > 25) desfaseEnemigosX = 25;
+			if(desfaseEnemigosX < 0)  desfaseEnemigosX = 0;
+		}
+		
+		/* L�gica para que un enemigo aleatorio dispare un proyectil */
+		if(!proyectilEnemigoActivo && (rand() % 100) < 10) {
+			colAzar = rand() % MAX_COLUMNAS_ENEMIGOS;
+			/* Busca el enemigo m�s bajo en la columna seleccionada para que dispare */
+			for(f = MAX_FILAS_ENEMIGOS - 1; f >= 0; f--) {
+				if(matrizEnemigos[f][colAzar] == 1) {
+					proyectilEnemigoActivo = 1;
+					proyectilEnemigoX = 10 + desfaseEnemigosX + colAzar * 5;
+					proyectilEnemigoY = 3 + desfaseEnemigosY + f * 2 + 1;
+					break;
+				}
+			}
+		}
+	}
+	
+	/* Si los enemigos llegan a la posici�n de la nave, termina el juego */
+	if(3 + desfaseEnemigosY + MAX_FILAS_ENEMIGOS * 2 >= navePosicionY) {
+		estaJugando = 0;
+	}
+}
+
+/* * Funci�n: verificarColisiones
+* Prop�sito: Detecta impactos entre proyectiles y naves o enemigos.
+*/
+void verificarColisiones() {
+	int f, c, posX, posY, enemigosRestantes = 0;
+	
+	/* Comprobar si el proyectil del jugador golpea a un enemigo */
+	for(f = 0; f < MAX_FILAS_ENEMIGOS; f++) {
+		for(c = 0; c < MAX_COLUMNAS_ENEMIGOS; c++) {
+			posX = 10 + desfaseEnemigosX + c * 5;
+			posY = 3 + desfaseEnemigosY + f * 2;
+			
+			if(matrizEnemigos[f][c] == 1 && proyectilJugadorActivo) {
+				if(proyectilJugadorX == posX && proyectilJugadorY == posY) {
+					matrizEnemigos[f][c] = 0;      /* Enemigo destruido */
+					proyectilJugadorActivo = 0;     /* Proyectil consumido */
+					puntajeTotal += 10;            /* Aumenta puntuaci�n */
+				}
+			}
+			if(matrizEnemigos[f][c] == 1) enemigosRestantes++;
+		}
+	}
+	
+	/* Comprobar si el proyectil enemigo golpea la nave del jugador */
+	if(proyectilEnemigoActivo && proyectilEnemigoX == navePosicionX && proyectilEnemigoY == navePosicionY) {
+		vidasJugador--;
+		proyectilEnemigoActivo = 0;
+		navePosicionX = 35; /* Reposiciona la nave tras perder una vida */
+		if(vidasJugador <= 0) {
+			estaJugando = 0;
+			haGanadoJugador = 0;
+		}
+	}
+	
+	/* Si no quedan enemigos, el jugador gana */
+	if(enemigosRestantes == 0) {
+		haGanadoJugador = 1;
+		estaJugando = 0;
+	}
+}
+
+/* * Funci�n: renderizarJuego
+* Prop�sito: Dibuja todos los elementos en pantalla (enemigos, proyectiles, nave y HUD).
+*/
+void renderizarJuego() {
+	int f, c;
+	/* Dibuja la matriz de enemigos */
+	for(f = 0; f < MAX_FILAS_ENEMIGOS; f++) {
+		for(c = 0; c < MAX_COLUMNAS_ENEMIGOS; c++) {
+			if(matrizEnemigos[f][c] == 1) {
+				moverCursor(10 + desfaseEnemigosX + c * 5, 3 + desfaseEnemigosY + f * 2);
+				printf("%c", 2); /* Car�cter de carita sonriente para enemigos */
+			}
+		}
+	}
+	
+	/* Dibuja proyectiles si est�n en vuelo */
+	if(proyectilJugadorActivo) { moverCursor(proyectilJugadorX, proyectilJugadorY); printf("|"); }
+	if(proyectilEnemigoActivo) { moverCursor(proyectilEnemigoX, proyectilEnemigoY); printf("v"); }
+	
+	/* Dibuja la nave del jugador */
+	moverCursor(navePosicionX, navePosicionY); printf("%c", 127);
+	
+	/* Muestra informaci�n de puntos y vidas */
+	moverCursor(2, 1); printf("PUNTAJE: %d  |  VIDAS: %d | dispara=espacio  , mover con a y d ", puntajeTotal, vidasJugador);
+}
+
+/* * Funci�n: main
+* Prop�sito: Punto de entrada principal y bucle del juego.
+*/
+int main() {
+	char tecla;
+	configurarConsola();
+	inicializarEjercitoEnemigo();
+	
+	/* Bucle principal del juego */
+	while(estaJugando) {
+		limpiarPantallaTotal();
+		
+		/* Captura de entrada de teclado sin detener el programa */
+		if(kbhit()) {
+			tecla = getch();
+			if(tecla == 'a' && navePosicionX > 1) navePosicionX--;
+			if(tecla == 'd' && navePosicionX < ANCHO_PANTALLA - 2) navePosicionX++;
+			if(tecla == ' ' && !proyectilJugadorActivo) { 
+				proyectilJugadorActivo = 1; 
+				proyectilJugadorX = navePosicionX; 
+				proyectilJugadorY = navePosicionY - 1; 
+			}
+			if(tecla == 27) estaJugando = 0; /* ESC para salir */
+		}
+		
+		actualizarMovimientoEnemigos();
+		
+		/* Procesamiento de la trayectoria de los disparos */
+		if(proyectilJugadorActivo) {
+			proyectilJugadorY--;
+			if(proyectilJugadorY <= 1) proyectilJugadorActivo = 0;
+		}
+		if(proyectilEnemigoActivo) {
+			proyectilEnemigoY++;
+			if(proyectilEnemigoY >= ALTO_PANTALLA - 2) proyectilEnemigoActivo = 0;
+		}
+		
+		verificarColisiones();
+		dibujarLimitesDelMapa();
+		renderizarJuego();
+		
+		Sleep(150); /* Controla la velocidad de fotogramas por segundo */
+	}
+	
+	/* Finalizaci�n y mensajes de estado */
+	limpiarPantallaTotal();
+	moverCursor(30, 10);
+	if(haGanadoJugador) printf("�VICTORIA! MISION CUMPLIDA");
+	else printf("GAME OVER - SIN VIDAS");
+	
+	moverCursor(33, 12); printf("PUNTAJE FINAL: %d", puntajeTotal);
+	getch(); /* Espera una tecla antes de cerrar la ventana */
+	
+	return 0;
+}
